@@ -1398,7 +1398,11 @@ private:
                 ? callee_chain_start(tokens_, list, [&](size_t i) { return this->line_start(i); })
                 : npos;
             const int base = callee != npos ? column(callee) : line_indent(this->line_start(list));
-            return line_start == tokens_[list].immutable.syntax.matching_token ? base : base + opts_.indent_size;
+            if (line_start == tokens_[list].immutable.syntax.matching_token)
+                return base;
+            if (kind == WrapListKind::InstanceParameters)
+                return base + std::max(0, opts_.instance.parameter_indent_level) * opts_.indent_size;
+            return base + opts_.indent_size;
         }
         if (s.mutable_.wrap.must_break_before) {
             const size_t control = prev_code(tokens_, line_start);
@@ -2254,6 +2258,29 @@ inline bool is_instance_port_open(const TokenStream& tokens, size_t open) {
             return false;
     }
     return false;
+}
+
+// `fifo #(.W(8)) u_fifo (...)` / `fifo #(.W(8)) u_arr[3:0] (...)` -- the `(`
+// of an instance's parameter override list: `#(` followed, past its `)`, by
+// an instance name whose `(` is an instance port list.
+inline bool is_instance_parameter_open(const TokenStream& tokens, size_t open) {
+    if (open >= tokens.size() || !kind_is(tokens[open], TK::OpenParenthesis))
+        return false;
+    const size_t hash = prev_code(tokens, open);
+    if (hash == npos || !kind_is(tokens[hash], TK::Hash))
+        return false;
+    const size_t close = tokens[open].immutable.syntax.matching_token;
+    if (close == npos)
+        return false;
+    const size_t inst = next_code(tokens, close + 1, tokens.size());
+    if (inst == npos || !kind_is(tokens[inst], TK::Identifier))
+        return false;
+    size_t port = next_code(tokens, inst + 1, tokens.size());
+    while (port != npos && kind_is(tokens[port], TK::OpenBracket)) {
+        const size_t br = tokens[port].immutable.syntax.matching_token;
+        port = br == npos ? npos : next_code(tokens, br + 1, tokens.size());
+    }
+    return port != npos && is_instance_port_open(tokens, port);
 }
 
 // Sets TopologyFacts::instance_chain_head and gate_chain_head on every `(`.
@@ -4046,6 +4073,21 @@ public:
                     ? block || items.size() > 1 || directive ||
                       one_line > opts_.function_declaration.line_length
                     : breaks_inside || one_line > opts_.function_call.line_length;
+                // `fifo #(.W(8), .D(4)) u (...)` -- an instance's override
+                // list.  instance.align puts its named overrides
+                // one per line, as instance.align does for the ports; an
+                // expanded block list indents by parameter_indent_level.
+                if (!declaration && is_instance_parameter_open(tokens, open)) {
+                    const bool named = kind_is(tokens[items.front().first], TK::Dot);
+                    const bool force = opts_.instance.align && named;
+                    if (expand || force) {
+                        if (block || force)
+                            apply_list(open, WrapListKind::InstanceParameters, true, true, true);
+                        else
+                            apply_list(open, WrapListKind::ModuleParametersHanging, false, false, false);
+                    }
+                    continue;
+                }
                 if (expand) {
                     apply_list(open, block ? WrapListKind::ModuleParametersBlock
                                            : WrapListKind::ModuleParametersHanging,
@@ -5215,6 +5257,10 @@ public:
                 close_indent = after_open_col;
                 anchor = open;
                 break;
+            case WrapListKind::InstanceParameters:
+                item_indent = base + std::max(0, opts_.instance.parameter_indent_level) * opts_.indent_size;
+                close_indent = base;
+                break;
             case WrapListKind::InstancePorts:
                 // Ports indent from the instantiated module's line, not from
                 // wherever a hanging `#(...)` override list left the `(`.
@@ -5282,7 +5328,8 @@ public:
                      tokens[k].mutable_.wrap.must_break_before))
                     set_indent(k, item_indent, anchor);
                 if ((kind == WrapListKind::ModuleParametersBlock ||
-                     kind == WrapListKind::ModuleParametersHanging) &&
+                     kind == WrapListKind::ModuleParametersHanging ||
+                     kind == WrapListKind::InstanceParameters) &&
                     tokens[k].lex.is_directive &&
                     !is_conditional_preprocessor_directive(tokens[k]) &&
                     tokens[k].mutable_.wrap.must_break_before)
@@ -7070,76 +7117,87 @@ public:
 
         // Instance named-port alignment.  WrapPass owns the decision to expand
         // the list; AlignPass only assigns target columns for the connection
-        // parens and optional inside padding.
-        for (size_t open = 0; open < tokens.size(); ++open) {
-            if (!opts_.instance.align)
-                break;
-            if (tokens[open].mutable_.wrap.list_kind != WrapListKind::InstancePorts ||
-                tokens[open].mutable_.wrap.list_open != open)
-                continue;
-            size_t close = tokens[open].immutable.syntax.matching_token;
-            if (close == npos) continue;
-            auto items = top_level_list_items(tokens, open + 1, close);
-            int max_namew = 0;
-            AlignField sig_field(opts_.instance.instance_port_between_paren_width, opts_.instance.align_adaptive);
-            struct Conn { size_t name, op, cl; int namew, sigw; bool multiline; };
-            std::vector<Conn> conns;
-            for (const auto& item : items) {
-                size_t dot = item.first;
-                size_t name = next_code(tokens, dot + 1, item.last + 1);
-                size_t op = name == npos ? npos : next_code(tokens, name + 1, item.last + 1);
-                if (name == npos || op == npos || !kind_is(tokens[dot], TK::Dot) ||
-                    !kind_is(tokens[op], TK::OpenParenthesis))
+        // parens and optional inside padding.  An instance's `#(.W(8), ...)`
+        // override list aligns the same way under its own options.
+        auto align_named_connections = [&](WrapListKind list_kind, int name_width_opt,
+                                           int between_paren_width_opt, bool adaptive) {
+            for (size_t open = 0; open < tokens.size(); ++open) {
+                if (tokens[open].mutable_.wrap.list_kind != list_kind ||
+                    tokens[open].mutable_.wrap.list_open != open)
                     continue;
-                size_t cl = tokens[op].immutable.syntax.matching_token;
-                if (cl == npos || cl > item.last) continue;
-                int nw = token_width(tokens[name]);
-                // `, .rst_n(rst_n)` -- a comma that had to stay in front of
-                // its connection (after a `//` comment or a directive) shares
-                // the row, so the name field starts that much later.
-                const size_t lead = prev_code(tokens, dot);
-                if (lead != npos && lead > open && kind_is(tokens[lead], TK::Comma) &&
-                    !tokens[dot].mutable_.wrap.must_break_before)
-                    nw += 2;
-                // Measured as it will render, from `(` to `)` less the two
-                // parens: a select or a call inside the connection (`a[n]`,
-                // `f(x, y)`) is narrower than a private spacing estimate
-                // makes it, which padded the widest row, and the padding
-                // space_inside_parens puts inside the parens is part of the
-                // field, or the widest row overran the column.
-                int sw = rendered_width(tokens, op, cl + 1) - 2;
-                // `.a({` / `x, // hi` / `y` / `})` -- a connection WrapPass
-                // has broken over lines has no width on this row to align.
-                // Measured as if it were flat, it widened every other row's
-                // field and padded its own `)`, which is on another line.
-                bool multiline = false;
-                for (size_t k = op + 1; k <= cl && !multiline; ++k)
-                    multiline = !is_passthrough(tokens[k]) &&
-                                (tokens[k].mutable_.wrap.must_break_before ||
-                                 tokens[k - 1].mutable_.wrap.must_break_after);
-                max_namew = std::max(max_namew, nw);
-                if (!multiline)
-                    sig_field.add(sw);
-                conns.push_back({name, op, cl, nw, sw, multiline});
+                size_t close = tokens[open].immutable.syntax.matching_token;
+                if (close == npos) continue;
+                auto items = top_level_list_items(tokens, open + 1, close);
+                int max_namew = 0;
+                AlignField sig_field(between_paren_width_opt, adaptive);
+                struct Conn { size_t name, op, cl; int namew, sigw; bool multiline; };
+                std::vector<Conn> conns;
+                for (const auto& item : items) {
+                    size_t dot = item.first;
+                    size_t name = next_code(tokens, dot + 1, item.last + 1);
+                    size_t op = name == npos ? npos : next_code(tokens, name + 1, item.last + 1);
+                    if (name == npos || op == npos || !kind_is(tokens[dot], TK::Dot) ||
+                        !kind_is(tokens[op], TK::OpenParenthesis))
+                        continue;
+                    size_t cl = tokens[op].immutable.syntax.matching_token;
+                    if (cl == npos || cl > item.last) continue;
+                    int nw = token_width(tokens[name]);
+                    // `, .rst_n(rst_n)` -- a comma that had to stay in front of
+                    // its connection (after a `//` comment or a directive) shares
+                    // the row, so the name field starts that much later.
+                    const size_t lead = prev_code(tokens, dot);
+                    if (lead != npos && lead > open && kind_is(tokens[lead], TK::Comma) &&
+                        !tokens[dot].mutable_.wrap.must_break_before)
+                        nw += 2;
+                    // Measured as it will render, from `(` to `)` less the two
+                    // parens: a select or a call inside the connection (`a[n]`,
+                    // `f(x, y)`) is narrower than a private spacing estimate
+                    // makes it, which padded the widest row, and the padding
+                    // space_inside_parens puts inside the parens is part of the
+                    // field, or the widest row overran the column.
+                    int sw = rendered_width(tokens, op, cl + 1) - 2;
+                    // `.a({` / `x, // hi` / `y` / `})` -- a connection WrapPass
+                    // has broken over lines has no width on this row to align.
+                    // Measured as if it were flat, it widened every other row's
+                    // field and padded its own `)`, which is on another line.
+                    bool multiline = false;
+                    for (size_t k = op + 1; k <= cl && !multiline; ++k)
+                        multiline = !is_passthrough(tokens[k]) &&
+                                    (tokens[k].mutable_.wrap.must_break_before ||
+                                     tokens[k - 1].mutable_.wrap.must_break_after);
+                    max_namew = std::max(max_namew, nw);
+                    if (!multiline)
+                        sig_field.add(sw);
+                    conns.push_back({name, op, cl, nw, sw, multiline});
+                }
+                for (const auto& c : conns) {
+                    int item_indent = tokens[prev_code(tokens, c.name)].mutable_.indent.base_indent;
+                    const int sig_width = sig_field.width(c.sigw);
+                    tokens[c.op].mutable_.align.enabled = true;
+                    // The field runs from `.` to `(`: the dot, the name and at
+                    // least one space.  Non-adaptive sizes every row by the
+                    // widest name so the `(` share one column.
+                    const int configured_port_width = option_width(name_width_opt, opts_);
+                    const int namew = adaptive ? c.namew : max_namew;
+                    tokens[c.op].mutable_.align.target_column =
+                        item_indent + option_width(std::max(configured_port_width, namew + 2), opts_);
+                    if (c.multiline)
+                        continue;
+                    tokens[c.cl].mutable_.align.enabled = true;
+                    tokens[c.cl].mutable_.align.target_column =
+                        tokens[c.op].mutable_.align.target_column + option_width(1 + sig_width, opts_);
+                }
             }
-            for (const auto& c : conns) {
-                int item_indent = tokens[prev_code(tokens, c.name)].mutable_.indent.base_indent;
-                const int sig_width = sig_field.width(c.sigw);
-                tokens[c.op].mutable_.align.enabled = true;
-                // The field runs from `.` to `(`: the dot, the name and at
-                // least one space.  Non-adaptive sizes every row by the
-                // widest name so the `(` share one column.
-                const int configured_port_width = option_width(opts_.instance.instance_port_name_width, opts_);
-                const int namew = opts_.instance.align_adaptive ? c.namew : max_namew;
-                tokens[c.op].mutable_.align.target_column =
-                    item_indent + option_width(std::max(configured_port_width, namew + 2), opts_);
-                if (c.multiline)
-                    continue;
-                tokens[c.cl].mutable_.align.enabled = true;
-                tokens[c.cl].mutable_.align.target_column =
-                    tokens[c.op].mutable_.align.target_column + option_width(1 + sig_width, opts_);
-            }
-        }
+        };
+        if (opts_.instance.align)
+            align_named_connections(WrapListKind::InstancePorts, opts_.instance.instance_port_name_width,
+                                    opts_.instance.instance_port_between_paren_width,
+                                    opts_.instance.align_adaptive);
+        if (opts_.instance.align)
+            align_named_connections(WrapListKind::InstanceParameters,
+                                    opts_.instance.instance_parameter_name_width,
+                                    opts_.instance.instance_parameter_between_paren_width,
+                                    opts_.instance.align_adaptive);
 
         for (size_t open = 0; open < tokens.size(); ++open) {
             if (tokens[open].mutable_.wrap.list_open != open)

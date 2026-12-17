@@ -4301,6 +4301,54 @@ TEST_CASE("formatter: instance alignment strict versus adaptive", "[formatter][o
           "endmodule\n");
 }
 
+TEST_CASE("formatter: instance parameter override alignment", "[formatter][options]") {
+    FormatOptions opts;
+    opts.default_indent_level_inside_outmost_block = 0;
+    opts.indent_size = 4;
+    const std::string src = "module top;\nchild #(.W(8), .DEPTH(16)) u(.a(a));\nendmodule\n";
+
+    // Off by default: a short override list stays on its line.
+    CHECK(format_source(src, opts) ==
+          "module top;\n"
+          "child #(.W(8), .DEPTH(16)) u(\n"
+          "    .a(a)\n"
+          ");\n"
+          "endmodule\n");
+
+    opts.instance.align = true;
+    opts.instance.instance_parameter_name_width = 8;
+    opts.instance.instance_parameter_between_paren_width = 4;
+    opts.instance.align_adaptive = false;
+    CHECK(format_source(src, opts) ==
+          "module top;\n"
+          "child #(\n"
+          "    .W      (8   ),\n"
+          "    .DEPTH  (16  )\n"
+          ") u (\n"
+          "    .a (a)\n"
+          ");\n"
+          "endmodule\n");
+
+    opts.instance.parameter_indent_level = 2;
+    CHECK(format_source(src, opts) ==
+          "module top;\n"
+          "child #(\n"
+          "        .W      (8   ),\n"
+          "        .DEPTH  (16  )\n"
+          ") u (\n"
+          "    .a (a)\n"
+          ");\n"
+          "endmodule\n");
+
+    // A positional override list is not a list of named connections.
+    CHECK(format_source("module top;\nchild #(8, 16) u(.a(a));\nendmodule\n", opts) ==
+          "module top;\n"
+          "child #(8, 16) u (\n"
+          "    .a (a)\n"
+          ");\n"
+          "endmodule\n");
+}
+
 TEST_CASE("formatter: memory_top regression statement assignment columns", "[formatter][memory_top]") {
     FormatOptions opts;
     opts.default_indent_level_inside_outmost_block = 0;

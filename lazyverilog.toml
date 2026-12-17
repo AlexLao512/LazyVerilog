@@ -161,7 +161,10 @@ align = true
 port_indent_level = 1                   # indent levels for port lines relative to instantiation
 instance_port_name_width = 20           # total field width from '.' to '(' (port name + gap)
 instance_port_between_paren_width = 30  # total field width from '(' to ')' (signal + trailing gap)
-align_adaptive = true                  # if true, per-line gap; if false, all ports in instance align to common column
+align_adaptive = true                  # if true, per-line gap; if false, all ports and parameters in instance align to common column
+parameter_indent_level = 1                    # indent levels for parameter lines relative to instantiation
+instance_parameter_name_width = 1             # total field width from '.' to '(' (parameter name + gap)
+instance_parameter_between_paren_width = 0    # total field width from '(' to ')' (value + trailing gap)
 
 
 [inlay_hint]

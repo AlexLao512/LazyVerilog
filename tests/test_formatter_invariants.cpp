@@ -108,6 +108,9 @@ const std::vector<Knob>& knobs() {
         LV_VALUES(instance.port_indent_level, Indent | Space, 1, 2),
         LV_VALUES(instance.instance_port_name_width, Space | Indent, 1, 16),
         LV_VALUES(instance.instance_port_between_paren_width, Space | Indent, 0, 16),
+        LV_VALUES(instance.parameter_indent_level, Indent | Space, 1, 2),
+        LV_VALUES(instance.instance_parameter_name_width, Space | Indent, 1, 16),
+        LV_VALUES(instance.instance_parameter_between_paren_width, Space | Indent, 0, 16),
 
         LV_VALUES(function_call.break_policy, Breaks | Indent | Space, "auto", "always", "never"),
         LV_VALUES(function_call.line_length, Breaks | Indent | Space, 40, 100),
@@ -565,6 +568,7 @@ TEST_CASE("aligned columns are no wider than needed", "[formatter][invariants]")
         o.var_declaration.section1_min_width = o.var_declaration.section2_min_width =
             o.var_declaration.section3_min_width = o.var_declaration.section4_min_width = 0;
         o.instance.instance_port_name_width = o.instance.instance_port_between_paren_width = 0;
+        o.instance.instance_parameter_name_width = o.instance.instance_parameter_between_paren_width = 0;
         o.enum_declaration.enum_name_min_width = o.enum_declaration.enum_value_min_width = 0;
         o.modport.direction_min_width = o.modport.signal_min_width = 0;
         // tab_align moves every column to a tab stop: padding by design.

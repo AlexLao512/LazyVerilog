@@ -752,11 +752,18 @@ packet_t                    test_init2          = 8'hFF         ;
 
 ## `[format.instance]`
 
-Controls formatting of module instantiation port connections.
+Controls formatting of module instantiations: the `#(...)` parameter override list and the port connections.
 
 ### `align`
 
-Align port connections across lines in an instance. With `align = true`, one space also separates the instance name from `(`; with `align = false`, the `(` follows the name directly.
+Align an instance's named connections, both parameter overrides (`#(.NAME(value))`) and ports (`.port(signal)`), into columns.
+
+- **Parameters**: a list of named overrides goes one per line, and its `(` and `)` are aligned. The field widths come from `instance_parameter_name_width` and `instance_parameter_between_paren_width`. A positional list (`#(8, 16)`) is left alone.
+- **Ports**: each connection goes on its own line, and the `(` and `)` are aligned. The field widths come from `instance_port_name_width` and `instance_port_between_paren_width`. One space separates the instance name from `(`.
+
+The parameter list and the port list each get their own columns. `align_adaptive` applies to both.
+
+With `align = false`, ports keep one connection per line but are not padded, and the `(` follows the instance name directly. A parameter override list stays on one line unless it does not fit or contains a `//` comment or directive.
 
 ```toml
 [format.instance]
@@ -765,14 +772,17 @@ align = true
 
 ```systemverilog
 // align = true
-m_fifo u_fifo (
+m_fifo #(
+  .WIDTH (8 ),
+  .DEPTH (16)
+) u_fifo (
   .clk   (clk  ),
   .data  (data ),
   .valid (valid)
 );
 
 // align = false
-m_fifo u_fifo(
+m_fifo #(.WIDTH(8), .DEPTH(16)) u_fifo(
   .clk(clk),
   .data(data),
   .valid(valid)
@@ -844,7 +854,7 @@ m_fifo u_fifo (
 
 ### `align_adaptive`
 
-When `true`, each port line computes its own gap. When `false`, all ports in the instance share common alignment columns.
+When `true`, each port and parameter line computes its own gap. When `false`, all ports in the instance share common alignment columns, and so do all parameter overrides.
 
 ```toml
 [format.instance]
@@ -871,6 +881,39 @@ m_fifo u_fifo (
 ```
 
 ---
+
+
+### `parameter_indent_level`
+
+Number of indent levels for override lines relative to the instantiation line. Applies whenever the override list is broken one item per line (with `[format.module].parameter_layout = "block"`, or `align = true`).
+
+```toml
+[format.instance]
+parameter_indent_level = 1
+```
+
+---
+
+### `instance_parameter_name_width`
+
+Total field width from `.` to `(` in an override line, counterpart of `instance_port_name_width`. Used when `align = true`.
+
+```toml
+[format.instance]
+instance_parameter_name_width = 1
+```
+
+---
+
+### `instance_parameter_between_paren_width`
+
+Total field width from `(` to `)` in an override line, counterpart of `instance_port_between_paren_width`. Used when `align = true`.
+
+```toml
+[format.instance]
+instance_parameter_between_paren_width = 0
+```
+
 
 ## `[format.function_call]`
 

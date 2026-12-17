@@ -497,6 +497,14 @@ Config load_config(const std::filesystem::path& root, std::string* warning,
                          cfg.format.instance.instance_port_between_paren_width, value_errors);
                 read_bool(inst, "align_adaptive", "[format.instance].align_adaptive",
                           cfg.format.instance.align_adaptive, value_errors);
+                read_int(inst, "parameter_indent_level", "[format.instance].parameter_indent_level",
+                         0, 1000, cfg.format.instance.parameter_indent_level, value_errors);
+                read_int(inst, "instance_parameter_name_width",
+                         "[format.instance].instance_parameter_name_width", 0, 10000,
+                         cfg.format.instance.instance_parameter_name_width, value_errors);
+                read_int(inst, "instance_parameter_between_paren_width",
+                         "[format.instance].instance_parameter_between_paren_width", 0, 10000,
+                         cfg.format.instance.instance_parameter_between_paren_width, value_errors);
             }
             if (auto fn = (*f)["function_call"].as_table()) {
                 read_string(fn, "break_policy", "[format.function_call].break_policy",

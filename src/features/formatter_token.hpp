@@ -293,6 +293,7 @@ enum class WrapListKind {
     ModuleParametersHanging,
     ModulePorts,
     InstancePorts,
+    InstanceParameters,
     FunctionDeclBlock,
     FunctionDeclHanging,
     EnumBody,

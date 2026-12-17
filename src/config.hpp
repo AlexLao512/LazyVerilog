@@ -64,6 +64,10 @@ struct InstanceOptions {
     int instance_port_name_width{1};
     int instance_port_between_paren_width{0};
     bool align_adaptive{false};
+    // An instance's `#(...)` override list; aligned by `align`/`align_adaptive`.
+    int parameter_indent_level{1};
+    int instance_parameter_name_width{1};
+    int instance_parameter_between_paren_width{0};
 };
 
 struct FunctionOptions {
